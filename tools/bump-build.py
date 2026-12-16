@@ -59,7 +59,7 @@ CHECKS = {
     # is invisible until two versions start deleting each other's data.
     'v7': ('check-version.mjs', 'check-progress.mjs'),
     'crazy': ('check-version.mjs', 'check-progress.mjs', 'check-acts.mjs', 'check-resume.mjs'),
-    'ember': ('check-version.mjs', 'check-progress.mjs', 'check-acts.mjs', 'check-resume.mjs'),
+    'ember': ('check-version.mjs', 'check-progress.mjs', 'check-run.mjs'),
 }
 
 

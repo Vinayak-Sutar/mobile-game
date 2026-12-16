@@ -61,7 +61,7 @@ import { updateFolk, drawFolk, makeCrowd, makeFolk, clearFolk } from './wilds-fo
 import {
   startLawn, endLawn, updateLawn, drawLawnBelow, drawLawnFront, drawMower, drawLawnHud, lawnState,
 } from './mowing.js';
-import { BOSS_INFO, BOSS_POOL, clearBullets } from './bosses.js';
+import { BOSS_INFO, BOSS_DEFS, BOSS_POOL, clearBullets } from './bosses.js';
 import { WEAPONS } from './weapons.js';
 import { updateGrenades, drawGrenades, drawGrenadeAim, GRENADE } from './grenade.js';
 import { BIOMES, getBiome, initAmbient, drawAmbient, clearAmbient } from './biomes.js';
@@ -80,12 +80,8 @@ import {
   talkState, missionDone, clearMission, flag, setFlag, markMet,
 } from './save.js';
 import { initPortal, gameplayStart, gameplayStop, inFrame } from './portal.js';
-import { drawJourney, actOf, actStartDepth, ACT_COUNT, GROUPS } from './acts.js';
+import { drawRun, LINEUPS } from './run.js';
 import { devEnabled } from './flags.js';
-import {
-  hasRun, currentRun, runLabel, saveRun, bankAct, clearRun,
-  applyBuild, weaponOf, captureBuild,
-} from './run-save.js';
 import { applyTouchLayout } from './input.js';
 import { applySkin, applyMotion } from './skin.js';
 import { clearGroundCache, PLANS, dressObstacles, furnish, shapeOf } from './chamber-terrain.js';
@@ -239,11 +235,10 @@ function startRun(weapon, { endless = false } = {}) {
   world.player = createPlayer(weapon, metaBonuses());
   world.depth = 1;
   world.loop = 0;
-  // The journey's twelve guardians: four drawn from each difficulty group, in
-  // group order, so the climb rises across the three acts. rooms.js already
-  // indexes this list by guardian number, so acts needed nothing new here.
-  world.bossOrder = drawJourney();
-  world.act = 1;
+  // The run's three guardians: one drawn from each difficulty group, in group
+  // order, so the three fights rise. rooms.js indexes this list by guardian
+  // number, so the shape change needed nothing new here.
+  world.bossOrder = drawRun();
   world.endless = endless;
 
   const room = generateRoom(1, 0);
@@ -252,7 +247,6 @@ function startRun(weapon, { endless = false } = {}) {
 
   state = 'playing';
   hideOverlay();
-  saveChamber();        // chamber 1: the journey begins here
 }
 
 /**
@@ -279,35 +273,14 @@ function startTrial(weapon, bossType) {
   showToast('BOSS TRIAL', BOSS_INFO[bossType].animal);
 }
 
-/**
- * THE SAVE POINT, and the only one.
- *
- * A chamber has just been generated and nothing is happening yet: no bullets
- * in flight, no enemy part-way through a move, no boss mid-pattern. Saving
- * anywhere else would mean serialising live combat, so instead a tab closed
- * during a fight resumes at the start of that fight.
- *
- * Called from exactly two places - startRun for chamber 1 and advanceRoom for
- * the rest - because those are the two ways a chamber begins.
- */
-function saveChamber() {
-  if (world.trial || world.training || world.tutorial) return;
-  if (world.lab) return;                       // the lab is not a journey
-  // Endless is a sitting, not a journey - and writing it here would overwrite
-  // a journey the player has in progress, which is the worst thing this file
-  // could do to somebody.
-  if (world.endless) return;
-  if (world.dungeon || world.overworld || world.owBoss) return;   // not a journey
-  saveRun(world);
-}
 
 function advanceRoom() {
   world.depth++;
-  // Endless past the last guardian: redraw the twelve and sharpen everything.
+  // Endless past the last guardian: redraw the three and sharpen everything.
   if (world.endless && world.depth > FINAL_DEPTH) {
     world.loop++;
     world.depth = 1;
-    world.bossOrder = drawJourney();
+    world.bossOrder = drawRun();
     showToast(`LOOP ${world.loop + 1}`, 'The chambers sharpen their teeth.');
   }
   clearEntities();
@@ -320,45 +293,9 @@ function advanceRoom() {
   else showToast(`CHAMBER ${world.depth}`, room.type === 'elite' ? 'An elite stalks this hall.' : '');
   state = 'playing';
   hideOverlay();
-  saveChamber();        // and every chamber after it
 }
 
 /** The weapon was picked: a normal run, or the Boss Trial chosen before it. */
-/**
- * Walk back into a journey that was left.
- *
- * The player is built fresh and the saved build replayed onto them, so a boon
- * retuned since the save takes its new value rather than the one frozen into
- * the file. Then straight into the chamber they left - depth is set one short
- * because advanceRoom() is what moves it.
- */
-function resumeRun() {
-  const r = currentRun();
-  if (!r) { showTitle(); return; }
-
-  resetWorld();
-  clearFx();
-  resetUi();
-  resetInput();
-
-  world.biome = (r.biome && BIOMES.find((b) => b.id === r.biome)) || getBiome(save.biome);
-  initAmbient(world.biome);
-
-  world.player = createPlayer(weaponOf(r.now), metaBonuses());
-  applyBuild(world.player, r.now);
-
-  world.act = r.act;
-  world.bossOrder = r.bosses && r.bosses.length ? [...r.bosses] : drawJourney();
-  world.loop = r.loop || 0;
-  world.gold = r.gold || 0;
-  world.kills = r.kills || 0;
-  world.runTime = r.runTime || 0;
-  world.depth = r.depth - 1;
-
-  phoneFullscreen();
-  advanceRoom();
-  showToast(`ACT ${r.act}`, `Chamber ${r.depth} · you kept everything`);
-}
 
 let pendingEndless = false;
 
@@ -399,8 +336,7 @@ function startEndless(weapon) {
 function loopDeeper() {
   world.loop++;
   world.depth = 0;   // advanceRoom increments to 1
-  world.bossOrder = drawJourney();
-  world.act = 1;
+  world.bossOrder = drawRun();
   advanceRoom();
   showToast(`LOOP ${world.loop + 1}`, 'The dungeon sharpens its teeth.');
 }
@@ -409,10 +345,6 @@ function handleDoor(door) {
   if (door.reward === 'exit') {
     if (world.trial) showTrialEnd(true);
     else onVictory();
-    return;
-  }
-  if (door.reward === 'act') {
-    showActEnd();
     return;
   }
   if (door.reward === 'boon') {
@@ -520,26 +452,8 @@ function wakeAtLamp(x, y) {
   saveWilds();
 }
 
-/**
- * Fall in an act and you restart that act, not the journey.
- *
- * `entry` is what makes this precise: the build as it stood when the act
- * began, so four chambers of progress are lost and twenty are not. A loss
- * costs a session rather than an evening, which is the only reason a
- * thirty-minute roguelike is reasonable to offer in a browser tab.
- */
-function retryAct() {
-  const r = currentRun();
-  if (!r) { showTitle(); return; }
-  const act = r.act;
-  save.run = { ...r, depth: actStartDepth(act), now: r.entry };
-  writeSave();
-  resumeRun();
-  showToast(`ACT ${act}, AGAIN`, 'Back to the build you walked in with');
-}
 
 function onVictory() {
-  clearRun();                      // the journey is done; nothing to come back to
   bankRun({ gold: world.gold, depth: FINAL_DEPTH, kills: world.kills, won: true });
   state = 'victory';
   flash(0.4, '#ffd9a0');
@@ -1323,15 +1237,16 @@ function showTitle() {
   if (ward) closeWardrobe();
   state = 'title';
   const dev = devEnabled();
-  const acts = save.bestAct || 0;
-  const resume = hasRun() ? runLabel() : null;
+  // Endless opens on the first win. It used to want two acts cleared, which
+  // was twenty minutes of success; a run is five, so one of them is the gate.
+  const beaten = (save.wins || 0) > 0;
   showOverlay(`
     <div class="panel">
-      <div class="eyebrow">a roguelike in three acts</div>
+      <div class="eyebrow">nine chambers, three guardians</div>
       <h1>${NAME}</h1>
       <p class="sub">Choose a weapon. Take what the guardians leave behind.
-        Three acts stand between you and the surface — and you may stop
-        after any of them.</p>
+        Three stand between you and the surface, and they are never the
+        same three twice.</p>
 
       ${/* VERSION 5'S BUILD ROW. What build this is, whether GitHub has a
             newer one, and a Force refresh that drops the service worker and
@@ -1357,21 +1272,16 @@ function showTitle() {
             What the cards carried in their sub-labels moves to one line
             underneath, so nothing is lost but the clutter. */''}
       <div class="row">
-        ${resume
-          ? `<button class="btn" data-act="resume-run">Continue</button>
-             <button class="btn ghost" data-act="new-run">New Journey</button>`
-          : '<button class="btn" data-act="play">Begin Journey</button>'}
-        <button class="btn ghost${acts >= 2 ? '' : ' locked'}"
-          data-act="${acts >= 2 ? 'endless' : 'locked'}"${acts >= 2 ? '' : ' disabled'}>Endless</button>
+        <button class="btn" data-act="play">Descend</button>
+        <button class="btn ghost${beaten ? '' : ' locked'}"
+          data-act="${beaten ? 'endless' : 'locked'}"${beaten ? '' : ' disabled'}>Endless</button>
         <button class="btn ghost" data-act="settings">Settings</button>
         <button class="btn ghost" data-act="howto">How to Play</button>
         ${dev ? '<button class="btn ghost" data-act="devmenu">Developer</button>' : ''}
       </div>
-      <div class="hint">${resume
-        ? resume
-        : acts >= 2
-          ? `${ACT_COUNT} acts · twelve guardians · Endless best ${save.bestEndless || 0}`
-          : `${ACT_COUNT} acts · twelve guardians · clear two to unlock Endless`}</div>
+      <div class="hint">${beaten
+        ? `nine chambers · ${LINEUPS} guardian line-ups · Endless best ${save.bestEndless || 0}`
+        : `nine chambers · ${LINEUPS} guardian line-ups · escape once to unlock Endless`}</div>
 
       ${statBlock()}
       ${inFrame() ? `<div class="foot">Build <b>${BUILD}</b> · ${BUILT}</div>` : ''}
@@ -1386,28 +1296,6 @@ function showTitle() {
  * and will come back to the front when they are ready for a stranger; the
  * rest are workshop tools that were never meant to be seen.
  */
-/**
- * Throwing a journey away is asked about, once.
- *
- * It is the only destructive button on the title screen, and the thing it
- * destroys took someone twenty minutes. A confirm here costs one tap and
- * prevents the single worst thing this interface could do to a player.
- */
-function showNewRunConfirm() {
-  const r = currentRun();
-  showOverlay(`
-    <div class="panel">
-      <div class="eyebrow">this cannot be undone</div>
-      <h2>Start again?</h2>
-      <p class="sub">You are ${r ? `in Act ${r.act}, at chamber ${r.depth}, carrying
-        ${r.now.boonOrder.length} boon${r.now.boonOrder.length === 1 ? '' : 's'}` : 'part way through a journey'}.
-        Starting a new journey forgets all of it.</p>
-      <div class="row">
-        <button class="btn ghost" data-act="new-run-yes">Start Again</button>
-        <button class="btn" data-act="title">Keep My Journey</button>
-      </div>
-    </div>`);
-}
 
 // --- the chamber lab -------------------------------------------------------
 //
@@ -1443,8 +1331,7 @@ function enterLab() {
   world.player = createPlayer(weapon, metaBonuses());
   world.player.invincible = lab.god;
   world.depth = lab.depth;
-  world.act = actOf(lab.depth);
-  world.bossOrder = drawJourney();
+  world.bossOrder = drawRun();
   world.lab = true;
 
   const opts = lab.boss ? { bossType: lab.boss, slot: Math.min(11, Math.floor(lab.depth / 3)) } : {};
@@ -2090,6 +1977,26 @@ const KILLER_NAMES = {
   ...MINI_NAMES,
 };
 
+/**
+ * What to call whatever ground you down, on the run-end screen.
+ *
+ * KILLER_NAMES is hand-written and covers the ordinary enemies, the traps and
+ * the four original guardians. It did NOT cover the ten guardians that came
+ * later, so a death to the Twin Wardens read "Most of the damage came from
+ * grumm" - a raw id, lowercase, on the screen a player sees most often.
+ *
+ * Rather than grow a second list that has to be remembered every time a boss
+ * is added, fall through to the names the bosses already carry: BOSS_DEFS for
+ * anything spawned as a boss (grumm included, who is in no pool because
+ * Solaris brings him), then BOSS_INFO for the pool entry.
+ */
+function killerName(id) {
+  return KILLER_NAMES[id]
+    || (BOSS_DEFS[id] && BOSS_DEFS[id].title)
+    || (BOSS_INFO[id] && BOSS_INFO[id].title)
+    || id;
+}
+
 // --- Boss Trials ------------------------------------------------------------
 
 function showTrials() {
@@ -2134,46 +2041,8 @@ function showTrialEnd(won) {
     </div>`);
 }
 
-/**
- * An act is done.
- *
- * This screen is the whole reason the journey is split up. It is a real
- * stopping point: a 36-chamber climb nobody can put down is a worse game than
- * three sittings of twelve, and on a web portal it is also a worse business -
- * an unfinished journey is a reason to come back tomorrow.
- *
- * Carrying on is the louder button, because most people will. Stopping is
- * offered plainly rather than buried, because an exit the player trusts is
- * what makes them willing to start at all.
- */
-function showActEnd() {
-  const done = actOf(world.depth);
-  if (done > (save.bestAct || 0)) { save.bestAct = done; writeSave(); }
-  const next = done + 1;
-  const group = GROUPS[next - 1];
-  state = 'victory';
-  flash(0.3, '#ffd9a0');
-  showOverlay(`
-    <div class="panel">
-      <div class="eyebrow">act ${done} of ${ACT_COUNT}</div>
-      <h1>${['', 'The Outer Ash', 'The Deep Ash', 'The Last Ash'][done] || 'Onward'}</h1>
-      <p class="sub">Four guardians down, and everything you took from them comes with you.
-        ${group ? `Ahead lies <b>${group.name}</b> — the guardians there do not fight like the ones behind you.` : ''}</p>
-      <div class="stats">
-        <div class="stat"><b>${world.depth}</b><span>Chamber</span></div>
-        <div class="stat"><b>${world.kills}</b><span>Kills</span></div>
-        <div class="stat"><b>${Math.floor(world.runTime / 60)}:${String(Math.floor(world.runTime % 60)).padStart(2, '0')}</b><span>Time</span></div>
-        <div class="stat"><b>${world.player ? world.player.boonOrder.length : 0}</b><span>Boons</span></div>
-      </div>
-      <div class="row">
-        <button class="btn" data-act="act-next">Into Act ${next}</button>
-        <button class="btn ghost" data-act="title">Stop Here</button>
-      </div>
-    </div>`);
-}
 
 function showRunEnd(won) {
-  const r = won || world.endless ? null : currentRun();
   if (world.endless) {
     const score = endlessScore();
     if (score > (save.bestEndless || 0)) { save.bestEndless = score; writeSave(); }
@@ -2183,7 +2052,7 @@ function showRunEnd(won) {
   const worst = Object.entries(world.damageLog).sort((a, b) => b[1] - a[1])[0];
   const killer = !won && worst
     ? `<div class="sub" style="margin-top:-6px">Most of the damage came from
-       <b style="color:var(--blood)">${KILLER_NAMES[worst[0]] || worst[0]}</b>.</div>`
+       <b style="color:var(--blood)">${killerName(worst[0])}</b>.</div>`
     : '';
   showOverlay(`
     <div class="panel">
@@ -2192,11 +2061,9 @@ function showRunEnd(won) {
         ${won ? 'Escaped' : 'Slain'}
       </h1>
       <p class="sub">${won
-        ? 'The Warden falls and the last gate swings wide. You could stop here — or press deeper, where everything hits harder.'
-        : r
-          ? `Chamber ${world.depth}. The act is lost — not the journey. Walk back in
-             with the build you carried into Act ${r.act}.`
-          : `You made it to chamber ${world.depth}. The dungeon keeps what it kills, but not what you carried.`}</p>
+        ? 'The last guardian falls and the gate swings wide. You could stop here — or press deeper, where everything hits harder.'
+        : `Chamber ${world.depth} of ${FINAL_DEPTH}. The dungeon keeps what it kills — but the
+           darkness you banked is yours, and the next three guardians will not be these three.`}</p>
       <div class="stats">
         <div class="stat"><b>${world.endless ? endlessScore() : world.depth}</b><span>${world.endless ? 'Chambers deep' : 'Chamber'}</span></div>
         ${world.endless ? `<div class="stat"><b>${save.bestEndless || 0}</b><span>Your best</span></div>` : ''}
@@ -2207,9 +2074,9 @@ function showRunEnd(won) {
       ${killer}
       <div class="row">
         ${won ? '<button class="btn" data-act="loop">Press Deeper</button>' : ''}
-        ${!won && r ? `<button class="btn" data-act="retry-act">Retry Act ${r.act}</button>` : ''}
         ${world.endless ? '<button class="btn" data-act="endless">Again</button>' : ''}
-        <button class="btn ${won || r || world.endless ? 'ghost' : ''}" data-act="weapon">${world.endless ? 'Back to the Journey' : 'New Journey'}</button>
+        <button class="btn ${won || world.endless ? 'ghost' : ''}" data-act="weapon">${world.endless ? 'Back to the Run' : 'Again'}</button>
+        <button class="btn ghost" data-act="title">Title</button>
         ${devEnabled() ? '<button class="btn ghost" data-act="mirror">Mirror of Night</button>' : ''}
       </div>
     </div>`);
@@ -3427,10 +3294,9 @@ function showPause() {
 
   if (world.lab) { showLabPause(); return; }
   state = 'paused';
-  const act = actOf(world.depth);
   showOverlay(`
     <div class="panel">
-      <div class="eyebrow">act ${act} of ${ACT_COUNT} · chamber ${world.depth}</div>
+      <div class="eyebrow">chamber ${world.depth} of ${FINAL_DEPTH}</div>
       <h2>Paused</h2>
       <div class="row">
         <button class="btn" data-act="resume">Resume</button>
@@ -3803,10 +3669,6 @@ document.getElementById('overlay').addEventListener('click', (ev) => {
     // for a choice that almost never changes, and the first minute is the one
     // the platform ranks us on.
     case 'play': pendingTrial = null; pendingEndless = false; phoneFullscreen(); showWeaponSelect(); break;
-    case 'resume-run': pendingEndless = false; resumeRun(); break;
-    // Starting over throws the old journey away, so it asks first.
-    case 'new-run': showNewRunConfirm(); break;
-    case 'new-run-yes': clearRun(); pendingTrial = null; pendingEndless = false; phoneFullscreen(); showWeaponSelect(); break;
     case 'endless': pendingTrial = null; pendingEndless = true; phoneFullscreen(); showWeaponSelect(); break;
     case 'locked': break;
     case 'howto': showHowTo(); break;
@@ -3950,16 +3812,6 @@ document.getElementById('overlay').addEventListener('click', (ev) => {
       break;
     }
     case 'loop': loopDeeper(); break;
-    case 'retry-act': retryAct(); break;
-    // On into the next act, with the build you walked out of the last one with.
-    case 'act-next':
-      // bankAct makes what you hold the thing a death returns you to, and
-      // writes it down before the first chamber of the new act is generated.
-      bankAct(world, actOf(world.depth) + 1);
-      hideOverlay();
-      state = 'playing';
-      advanceRoom();
-      break;
     case 'resume':
       state = 'playing'; hideOverlay(); resetInput();
       break;
@@ -3985,7 +3837,6 @@ document.getElementById('overlay').addEventListener('click', (ev) => {
     }
     case 'abandon': {
       if (!world.trial) bankRun({ gold: world.gold, depth: world.depth, kills: world.kills, won: false });
-      clearRun();                  // walking away is a decision, and it sticks
       showTitle();
       break;
     }

@@ -7,25 +7,23 @@ import { TAU, rand, randInt, pick, chance, clamp, dist, roundRect, polygon } fro
 import { spawnEnemy, ENEMY_DEFS } from './enemies.js';
 import { BOSS_INFO, BOSS_DEFS } from './bosses.js';
 import { BOSS_POOL } from './boss-pool.js';
-import { ACT_COUNT, CHAMBERS_PER_ACT, GUARDIANS_PER_ACT, isActEnd } from './acts.js';
+import { CHAMBERS_PER_RUN, GUARDIAN_COUNT as RUN_GUARDIANS } from './run.js';
 import { drawChamberGround, dressObstacles, drawProp, planFor, furnish, drawChamberDecor, drawChamberTrees, shapeOf } from './chamber-terrain.js';
 import { ring, burst, shake, flash } from './fx.js';
 import { sfx } from './audio.js';
 import { getFloorPattern, getRockPattern } from './texture.js';
 import { getBiome, updateAmbient } from './biomes.js';
 
-// A journey is three acts of twelve chambers, with a guardian every third
-// chamber - so an act closes ON a guardian, at chambers 12, 24 and 36. See
-// acts.js for why twelve, and for the three difficulty groups the guardians
-// are drawn from.
+// A run is nine chambers with a guardian every third, so it closes ON a
+// guardian, at chamber 9. See run.js for why nine, and for the three
+// difficulty groups the three guardians are drawn from.
 //
-// Depth runs 1 to 36 unbroken: the act boundary is where the journey can be
-// put down, not where difficulty restarts. Everything below is derived, so
-// changing the shape of an act in acts.js moves all of it together.
+// Everything below is derived, so changing the shape of a run in run.js
+// moves all of it together.
 export const FIRST_BOSS_DEPTH = 3;
-export const BOSS_GAP = CHAMBERS_PER_ACT / GUARDIANS_PER_ACT;          // 3
-export const GUARDIAN_COUNT = ACT_COUNT * GUARDIANS_PER_ACT;           // 12
-export const FINAL_DEPTH = FIRST_BOSS_DEPTH + (GUARDIAN_COUNT - 1) * BOSS_GAP;  // 36
+export const BOSS_GAP = CHAMBERS_PER_RUN / RUN_GUARDIANS;              // 3
+export const GUARDIAN_COUNT = RUN_GUARDIANS;                           // 3
+export const FINAL_DEPTH = FIRST_BOSS_DEPTH + (GUARDIAN_COUNT - 1) * BOSS_GAP;  // 9
 
 export function isBossDepth(depth) {
   return depth >= FIRST_BOSS_DEPTH && (depth - FIRST_BOSS_DEPTH) % BOSS_GAP === 0;
@@ -46,16 +44,41 @@ function plainIndex(depth) {
   return depth - 1 - bosses;
 }
 
-// The fight curve was measured over 8 chambers; a run of any length is
-// stretched onto it, so its last chamber plays like the old chamber 8.
-const EFF_MAX = 8;
+// HOW MUCH OF THE MEASURED CURVE A SHORT RUN SPANS.
+//
+// The fight curve was measured over 8 chambers and a run of any length is
+// stretched onto it, so its last chamber plays like the old chamber 8. For a
+// 36-chamber journey that was right: the player reached the end holding about
+// 27 boon offers, which is the build the curve was measured against.
+//
+// Nine chambers offer 7.5. Stretching the same curve over them would stand a
+// full-strength chamber 8 in front of a quarter-strength player - which is
+// precisely the mistake the 24-level ladder made, and the reason
+// tools/check-run.mjs exists at all. Cutting the chamber count does NOT give
+// you act 1; it compresses the whole journey into act 1's length.
+//
+// So ember spans the slice the shape was meant to be. Act 1 of the journey
+// ran to effDepth(12) of 36 = 3.2 on about 11 boon offers, and that is a
+// difficulty the game has actually been played at. Rounded up a little
+// because ember's nine chambers are denser than act 1's twelve.
+//
+// PROVISIONAL, and deliberately so: the Mirror of Night is what lets a short
+// run start strong, it is not switched on yet, and this is the first number
+// that should be retuned against real play when it is.
+const EFF_MAX = 3.5;
 
-/** An elite chamber near a point on the measured curve (never a boss room). */
-function eliteAt(eff) {
-  const d = Math.round(1 + (eff - 1) * (FINAL_DEPTH - 1) / (EFF_MAX - 1));
+/**
+ * An elite chamber a fraction of the way through the run (never a boss room).
+ *
+ * The journey placed these at eff 3.5 and 6.5 of 8, which worked out at 37%
+ * and 80% of the way down. Expressed as fractions now, because an eff value
+ * off the end of a shorter curve would put both elites past the last chamber.
+ */
+function eliteAt(frac) {
+  const d = Math.max(2, Math.round(1 + frac * (FINAL_DEPTH - 1)));
   return isBossDepth(d) ? d + 1 : d;
 }
-export const ELITE_DEPTHS = [eliteAt(3.5), eliteAt(6.5)];
+export const ELITE_DEPTHS = [eliteAt(0.37), eliteAt(0.80)];
 
 /**
  * The combat difficulty curve was measured on an 8-chamber run (§6 of the
@@ -105,7 +128,6 @@ export function generateRoom(depth, loop = 0, opts = {}) {
     final: isBoss && !world.trial && !world.endless && depth >= FINAL_DEPTH,
     // The guardian that closes an act 1 or 2: its door leads on to the next
     // act, with a pause in between. The last act's guardian is `final`.
-    actEnd: isBoss && !world.trial && !world.endless && isActEnd(depth) && depth < FINAL_DEPTH,
     obstacles: opts.training ? [] : isBoss ? (bossArena(bossType) || bossObstacles()) : makeObstacles(eff, plan),
     waves: (isBoss || opts.training) ? [] : makeWaves(eff, loop, isElite),
     waveIndex: -1,
@@ -289,15 +311,30 @@ function enemyScale(depth, loop) {
 
 /**
  * Bosses get their own curve rather than the depth ramp — at full depth
- * scaling the old Warden was a ~3300 HP damage sponge. Each later creature
- * slot is tougher and hits a little harder, because the player arrives with
- * more boons each time. However many guardians there are, they climb the same
- * curve: tier 0 for the first up to tier 3 (×1.9 HP) for the last, whoever
- * they are — the Warden included.
+ * scaling the old Warden was a ~3300 HP damage sponge. Each later slot is
+ * tougher and hits a little harder, because the player arrives with more
+ * boons each time.
+ *
+ * HOW FAR THAT CLIMB GOES depends on what else is separating one guardian
+ * from the next. In a twelve-guardian journey the slot was doing all of it,
+ * so it ran to tier 3 (×1.9 HP) for the last one.
+ *
+ * Ember draws one guardian from each of three difficulty groups, so the climb
+ * is already in WHO you meet — the simple cast, then the ten-move cast, then
+ * the heaviest. Running the slot to tier 3 on top of that counts the same
+ * climb twice, in two steps rather than eleven, against a player holding a
+ * quarter of the boons. The groups carry it; the slot tops it up.
+ *
+ * Tier 0 / 0.5 / 1.0, which is ×1.0 / ×1.15 / ×1.30 HP. The reason this is a
+ * named constant and not an inline 3 is that it is the second number the
+ * Mirror of Night pass should retune.
  */
+const TIER_MAX = 1;
+
 export function bossScaling(room) {
   const loop = room.loop || 0;
-  const tier = room.bossTier ?? Math.min(3, (room.bossSlot || 0) * 3 / Math.max(1, GUARDIAN_COUNT - 1));
+  const tier = room.bossTier
+    ?? Math.min(TIER_MAX, (room.bossSlot || 0) * TIER_MAX / Math.max(1, GUARDIAN_COUNT - 1));
   return { scale: 1 + tier * 0.3 + loop * 0.8, dmgScale: 1 + tier * 0.1 + loop * 0.3, tier };
 }
 
@@ -407,9 +444,6 @@ function makeDoors(room) {
 
   if (room.type === 'boss') {
     if (room.final || world.trial) return [makeDoor((b.l + b.r) / 2, y, 'exit')];
-    // An act ends on one door. There is no choice to make here: the choice is
-    // whether to walk through it now or come back to it later.
-    if (room.actEnd) return [makeDoor((b.l + b.r) / 2, y, 'act')];
     // A guardian always pays out a boon, plus health if you need it, else a spell.
     const second = p && p.hp / p.stats.maxHp < 0.85 ? 'heal' : spellsLeft(p) ? 'spell' : 'gold';
     return [

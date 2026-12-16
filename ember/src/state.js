@@ -25,8 +25,7 @@ export const world = {
   depth: 1,
   loop: 0,          // how many times the run has looped past the boss
   biome: null,      // terrain/palette chosen at run start
-  bossOrder: [],    // this journey's twelve guardians, in order (acts.js)
-  act: 1,           // 1-3. Depth runs 1-36 unbroken; the act is where it pauses.
+  bossOrder: [],    // this run's three guardians, in order (run.js)
   endless: false,   // the score mode: no acts, no ending, no journey saved
   lab: false,       // the Chamber Lab (dev only): a chamber entered directly
   beaten: [],       // guardians beaten so far this run (the Monkey King borrows them)
@@ -107,7 +106,6 @@ export function resetWorld() {
   world.depth = 1;
   world.loop = 0;
   world.bossOrder = [];
-  world.act = 1;
   world.endless = false;
   world.lab = false;
   world.beaten = [];
