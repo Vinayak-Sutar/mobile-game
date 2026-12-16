@@ -30,6 +30,12 @@
  */
 export const VERSIONS = [
   {
+    slug: 'ember',
+    label: 'Ember',
+    blurb: 'One act, five minutes, a new seed every day.',
+    note: 'Built for CrazyGames: short runs, a daily trial, permanent upgrades.',
+  },
+  {
     slug: 'crazy',
     label: 'Arcade',
     blurb: 'A roguelike journey in three acts.',

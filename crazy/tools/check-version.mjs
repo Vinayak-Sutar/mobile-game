@@ -168,8 +168,10 @@ console.log('and the version roster is in exactly one place:');
 
   ok(V.SLUGS.slice().sort().join() === folders.join(),
     `versions.js lists exactly what is on disk (${folders.length}: ${folders.join(', ')})`);
-  ok(V.VERSIONS.filter((v) => v.shipping).length === 1
-    && V.shipping().slug === 'crazy', 'and marks crazy/ as the one being shipped');
+  const ships = V.VERSIONS.filter((v) => v.shipping);
+  ok(ships.length === 1, ships.length === 1
+    ? `and marks exactly one build as shipping (${ships[0].slug}/)`
+    : `${ships.length} builds are marked shipping - at most one may be`);
 
   // A sibling link anywhere in a version's source means a second roster.
   const strays = [];

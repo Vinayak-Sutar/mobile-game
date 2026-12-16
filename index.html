@@ -96,7 +96,7 @@
   <header>
     <div class="eyebrow">every version</div>
     <h1>Ashfall</h1>
-    <p>One game, built nine times over. Pick one.</p>
+    <p>One game, built <span id="count">several</span> times over. Pick one.</p>
   </header>
 
   <div class="list" id="list"></div>
@@ -133,6 +133,13 @@
   // it reads as "the game" and then "the workshop" rather than one long list.
   const ship = VERSIONS.filter((v) => v.shipping);
   const rest = VERSIONS.filter((v) => !v.shipping);
+
+  // The count used to be written into the prose, and said "nine" on the day
+  // a tenth folder appeared. It is derived now so it cannot say that again.
+  const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven',
+                 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+  document.getElementById('count').textContent =
+    WORDS[VERSIONS.length] || String(VERSIONS.length);
   // The developer door. Typing ?dev into a phone's address bar is not a
   // testing workflow, and the Chamber Lab is unusable without it.
   document.getElementById('devlist').innerHTML = `
