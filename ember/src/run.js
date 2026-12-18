@@ -47,6 +47,18 @@ export const GUARDIAN_COUNT = 3;
  * Measured, not guessed, and the measurement is worth redoing whenever a
  * guardian's numbers change. It is what the groups below are sorted on, and
  * what tools/check-run.mjs uses to prove the three fights of a run rise.
+ *
+ * WHAT IT DOES NOT MEASURE, written down because it has now cost something.
+ * hp x damage is how much punishment a guardian absorbs and deals. It says
+ * nothing about the SHAPE of the fight. Solenne scores 18.0 - the lowest in
+ * the game, 1000 hp and the softest hit - and plays as one of the hardest,
+ * because she is a bullet-hell pattern: she spawns eyeorb turrets that spin
+ * slow spirals to fill the arena, and dodging a pattern does not get easier
+ * because the thing throwing it is made of paper.
+ *
+ * So a low THREAT means a short fight, not a forgiving one. Where the two
+ * disagree, the fight wins, and the guardian goes on the bench below until
+ * it is reworked.
  */
 export const THREAT = {
   peacock: 18.0, croc: 22.0, turtle: 22.5, gorilla: 26.4,
@@ -77,6 +89,30 @@ export const THREAT = {
  * here and changes nothing else, which is the point: the 24-level ladder died
  * because a balance assumption was buried in code nobody reread.
  */
+/**
+ * Guardians withheld from the draw, with the reason.
+ *
+ * They stay in BOSS_POOL and in their group above, so the Boss Trials screen
+ * can still reach them - which is the whole point, because a benched fight is
+ * one that is going to be reworked and the rework has to be testable. They
+ * are simply never dealt into a run.
+ *
+ * Taking one off the bench is deleting its line. Nothing else needs to move.
+ */
+export const BENCHED = {
+  peacock:
+    'Solenne is the first guardian a run can meet, at chamber 3, on about two '
+    + 'boons - and she is a bullet-hell fight whose eyeorb turrets fill the '
+    + 'arena with spirals. The owner found her the hardest fight in the build '
+    + 'while THREAT ranked her the gentlest. Benched until the boss rework.',
+};
+
+/** Is this guardian currently dealt into runs? */
+export const isBenched = (b) => b in BENCHED;
+
+/** A group's guardians that a run can actually draw. */
+export const drawable = (g) => g.bosses.filter((b) => !isBenched(b));
+
 export const GROUPS = [
   {
     id: 'easy',
@@ -120,11 +156,14 @@ export const isRunEnd = (depth) => depth >= FINAL_CHAMBER;
  * EFFECTIVE climb rather than assuming the raw one.
  */
 export function drawRun() {
-  return GROUPS.map((g) => g.bosses[Math.floor(Math.random() * g.bosses.length)]);
+  return GROUPS.map((g) => {
+    const pool = drawable(g);
+    return pool[Math.floor(Math.random() * pool.length)];
+  });
 }
 
 /** How many distinct line-ups a run can deal. For the checker, and for copy. */
-export const LINEUPS = GROUPS.reduce((n, g) => n * g.bosses.length, 1);
+export const LINEUPS = GROUPS.reduce((n, g) => n * drawable(g).length, 1);
 
 /** Every guardian that can be drawn - for the checker, and for a bestiary. */
 export const ALL_GROUPED = GROUPS.flatMap((g) => g.bosses);

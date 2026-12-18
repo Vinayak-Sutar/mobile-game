@@ -76,9 +76,27 @@ console.log('three groups, and every guardian in exactly one:');
   // groups as a run has guardians.
   ok(A.GROUPS.length === A.GUARDIAN_COUNT,
     `${A.GROUPS.length} groups for ${A.GUARDIAN_COUNT} guardians, one from each`);
+  // A BENCHED GUARDIAN IS A DELIBERATE ABSENCE, and has to be told apart from
+  // an accidental one - "every guardian turns up across runs" is the check
+  // that catches content going quietly missing, and it must keep catching
+  // that while allowing this.
+  const benched = Object.keys(A.BENCHED);
+  const unknown = benched.filter((b) => !BOSS_POOL.includes(b));
+  ok(unknown.length === 0, unknown.length
+    ? `benched but not a guardian at all: ${unknown.join(', ')}`
+    : benched.length
+      ? `${benched.length} guardian(s) benched on purpose: ${benched.join(', ')}`
+      : 'nothing is benched');
+  ok(benched.every((b) => typeof A.BENCHED[b] === 'string' && A.BENCHED[b].length > 40),
+    'and each one records why, so it can be taken off the bench on purpose');
+  ok(benched.every((b) => A.ALL_GROUPED.includes(b)),
+    'and each one keeps its group, so the Boss Trials can still reach it');
+
   for (const g of A.GROUPS) {
-    ok(g.bosses.length >= 2,
-      `group "${g.id}" offers ${g.bosses.length} guardians, so the slot is not fixed`);
+    ok(A.drawable(g).length >= 2,
+      `group "${g.id}" offers ${A.drawable(g).length} drawable guardians`
+      + `${A.drawable(g).length < g.bosses.length ? ` of ${g.bosses.length}` : ''}`
+      + ', so the slot is not fixed');
   }
 
   ok(Number.isFinite(TIER_MAX) && Number.isFinite(EFF_MAX),
@@ -112,19 +130,29 @@ console.log('a run draws one guardian from each group:');
     ? `${wrong} guardians drawn from the wrong group`
     : 'the first is always easy-group, the second middle, the third hard');
 
-  // Every guardian must be reachable in SOME run, or it is dead content.
+  // Every guardian that is NOT benched must be reachable in some run, or it
+  // is dead content - and every guardian that IS benched must never appear,
+  // or benching it did nothing.
   const seen = new Set();
   for (let i = 0; i < 2000; i++) for (const b of A.drawRun()) seen.add(b);
-  const never = BOSS_POOL.filter((b) => !seen.has(b));
+  const wanted = BOSS_POOL.filter((b) => !A.isBenched(b));
+  const never = wanted.filter((b) => !seen.has(b));
   ok(never.length === 0, never.length
     ? `never drawn in 2000 runs: ${never.join(', ')}`
-    : `every one of the ${BOSS_POOL.length} guardians turns up across runs`);
+    : `all ${wanted.length} unbenched guardians turn up across runs`);
+
+  const leaked = [...seen].filter((b) => A.isBenched(b));
+  ok(leaked.length === 0, leaked.length
+    ? `benched but still dealt into runs: ${leaked.join(', ')}`
+    : Object.keys(A.BENCHED).length
+      ? 'and the benched ones never are'
+      : 'and there are none to keep out');
 
   // A SHORT RUN HAS TO BUY ITS REPLAY VALUE SOMEWHERE. Nine chambers is not
   // long enough to vary itself, so the variety is in who you meet: three of
   // fourteen, drawn 4 x 5 x 5. If this number ever collapses, the run became
   // the same run and the reason to press Again went with it.
-  const expect = A.GROUPS.reduce((n, g) => n * g.bosses.length, 1);
+  const expect = A.GROUPS.reduce((n, g) => n * A.drawable(g).length, 1);
   ok(A.LINEUPS === expect, `LINEUPS agrees with the groups (${A.LINEUPS})`);
   ok(A.LINEUPS >= 60, `${A.LINEUPS} distinct line-ups, so a second run is a different game`);
 }
@@ -141,9 +169,9 @@ console.log('and the three fights climb, whichever three they are:');
   let worst = 0, worstAt = '';
   let gentlest = Infinity, gentlestAt = '';
   const steps1 = [], steps2 = [];
-  for (const a of A.GROUPS[0].bosses) {
-    for (const b of A.GROUPS[1].bosses) {
-      for (const c of A.GROUPS[2].bosses) {
+  for (const a of A.drawable(A.GROUPS[0])) {
+    for (const b of A.drawable(A.GROUPS[1])) {
+      for (const c of A.drawable(A.GROUPS[2])) {
         const run = [a, b, c];
         const eff = run.map((x, slot) => BASE[x] * scale(slot));
         for (let k = 1; k < eff.length; k++) {
